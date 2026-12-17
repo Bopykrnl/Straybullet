@@ -13,7 +13,7 @@ A time-of-check/time-of-use (TOCTOU) vulnerability exists in `afd.sys`'s `AfdGet
 
 **Write Redirect:** Remapping the output virtual address from a decoy section to an attacker-chosen target section causes the kernel's `memcpy` to write up to 64 KB of controlled data (the socket context blob, previously set by the attacker) into the target section — a section the kernel never probed.
 
-This was **done live** under WinDbg kernel debugging on both Windows 11 25H2 and Windows 11 26H1 (Preview, build 28120.3181): a breakpoint one instruction past the `memcpy` call fired from a pure kernel call stack, and the target section was observed to contain the researcher's signature pattern (`shellcodebopykrnl\0and\0claude\0`) — written by the kernel to a page it never validated. On 26H1, PTE inspection at the ProbeForWrite and pre-memcpy breakpoints showed different backing physical frames (PFNs) for the same virtual address during the syscall, consistent with the observed remap.
+This was **done live** under WinDbg kernel debugging on both Windows 11 25H2 and Windows 11 26H1 (Preview, build 28120.3181): a breakpoint one instruction past the `memcpy` call fired from a pure kernel call stack, and the target section was observed to contain the researcher's signature pattern (`shellcodebopykrnl`) — written by the kernel to a page it never validated. On 26H1, PTE inspection at the ProbeForWrite and pre-memcpy breakpoints showed different backing physical frames (PFNs) for the same virtual address during the syscall, consistent with the observed remap.
 
 ---
 
@@ -166,16 +166,19 @@ Representative `[KERNEL WIN]` event from log:
 05 00007ff7`b4381fce      : [straybullet.exe syscall site]
 ```
 
-`target[0] = 0x73` = `'s'` = first byte of `"shellcodebopykrnl\0and\0claude\0"`. The frame 02 argument `0xDD` is the decoy-section sentinel leaking through the call chain, corroborating that the decoy was at `probe_va` when `ProbeForWrite` ran.
+`target[0] = 0x73` = `'s'` = first byte of `"shellcodebopykrnl"`. The frame 02 argument `0xDD` is the decoy-section sentinel leaking through the call chain, corroborating that the decoy was at `probe_va` when `ProbeForWrite` ran.
 
 The breakpoint fires at `AfdGetContext+0xa8` while execution is still in kernel context — no user-mode code can have modified `target_view` in this window. The write originated from `probe_va`; because `probe_va`'s PTE was remapped to target section's physical frame between `+0x93` and `+0xa3`, the memcpy write landed in that frame, and `target_view` (a stable alias for the same physical page) reads the blob content.
 
 **Target section contents post-win (first 30 bytes):**
 ```
-73 68 65 6C 6C 63 6F 64  65 62 6F 70 79 6B 72 6E
-6C 00 61 6E 64 00 63 6C  61 75 64 65 00
+    0x73, 0x68, 0x65, 0x6C, 0x6C,  
+    0x63, 0x6F, 0x64, 0x65, 
+    0x62, 0x6F, 0x70, 0x79, 
+    0x6B, 0x72, 0x6E, 0x6C, 
+    0x00,
 ```
-= `shellcodebopykrnl\0and\0claude\0` — researcher-controlled blob, written by the kernel to a section it never probed.
+= `shellcodebopykrnl` — researcher-controlled blob, written by the kernel to a section it never probed.
 
 ### Primitive Yielded
 
